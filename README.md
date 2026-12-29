@@ -26,8 +26,6 @@ Two variants target the same hardware and wiring (LED strip on D6):
 
 \*Measured on the same Arduino Nano (ATmega328P, 16 MHz). Usable budget: 30,720 B flash / 2,048 B RAM.
 
-The Rust variant includes host tests and a HIL test mode; see [`rust/README.md`](rust/README.md) for details.
-
 ## Hardware
 
 Some custom housings were designed and 3D printed to incorporate the microntroller/IMU and the battery. If there is time this section will be updated so that a similiar system can easily be build by yourself or your grandparents.
@@ -53,7 +51,7 @@ pio run --target upload
 
 ### Rust (Cargo)
 
-Prerequisites: `rustup` and the native AVR linker/uploader:
+Prerequisites: `rustup` (the pinned nightly and `rust-src` are installed automatically from `rust/rust-toolchain.toml`) and the native AVR linker/uploader:
 
 ```bash
 brew tap osx-cross/avr
@@ -61,14 +59,19 @@ brew trust osx-cross/avr
 brew install osx-cross/avr/avr-gcc@9 avrdude
 ```
 
-The pinned nightly toolchain is installed automatically from `rust/rust-toolchain.toml`.
-
 ```bash
 cd rust
-cargo test -p litsled-core      # host tests
-cargo fw                        # build firmware
+cargo test -p litsled-core      # host unit tests, golden fixtures, emulator tests
+cargo fw                        # build production firmware
 avr-objcopy -O ihex -R .eeprom target/avr-none/release/litsled-fw.elf /tmp/litsled-fw.hex
 avrdude -c arduino -p atmega328p -P /dev/cu.usbserial-XXXX -b 115200 -U flash:w:/tmp/litsled-fw.hex:i
 ```
 
-With `ravedude` installed (`cargo install ravedude`), `cargo fwr` builds and flashes in one step.
+With `ravedude` installed (`cargo install ravedude`), `cargo fwr` builds and flashes in one step. The workspace contains `rust/crates/litsled-core` (no_std logic + host tests) and `rust/crates/litsled-fw` (AVR firmware).
+
+**HIL test mode:** `cargo fw-hil` builds a test firmware that injects emulated MPU6050 data (datasheet noise, vibration, bumps and riding scenarios) into the normal pipeline without touching the IMU or EEPROM. Flash it the same way and open a 115200 baud console: `1`–`9` and `0` select scenarios (`flat_idle`, `downhill_mild`, `downhill_steep_uphill`, `soft_brake`, `hard_brake`, `threshold_edge`, `bump_rejection`, `carve`, `full_run`, `reverse_motion`), `n` next, `r` restart, `p` pause, `a` auto-cycle, `?` menu.
+
+Notes:
+- The Rust firmware uses a cycle-exact WS2812 bit-bang driver on D6 (interrupts disabled for the ~540 µs frame, like FastLED with `FASTLED_ALLOW_INTERRUPTS=0`).
+- Brake detection only arms while moving forward (forward speed ≥0.5 m/s via a low-beta Madgwick filter); rearward acceleration/rolling backwards stays IDLE.
+- EEPROM calibration layout is byte-compatible between the C++ and Rust firmware.
