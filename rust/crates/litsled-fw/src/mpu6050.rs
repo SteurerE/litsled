@@ -71,6 +71,10 @@ where
         })
     }
 
+    pub fn probe(&mut self, address: u8) -> bool {
+        self.i2c.write(address, &[]).is_ok()
+    }
+
     fn write_reg(&mut self, reg: u8, value: u8) -> Result<(), I2C::Error> {
         self.i2c.write(ADDRESS, &[reg, value])
     }

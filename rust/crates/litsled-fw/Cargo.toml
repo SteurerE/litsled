@@ -20,8 +20,6 @@ panic-halt = "1.0.0"
 ufmt = "0.2.0"
 nb = "1.1.0"
 embedded-hal = "1.0"
-rgb = "0.8.53"
-rustyfarian-avr-ws2812 = { version = "0.10", features = ["bitbang"] }
 
 [dependencies.arduino-hal]
 git = "https://github.com/Rahix/avr-hal"

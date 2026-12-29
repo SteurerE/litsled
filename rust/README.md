@@ -10,11 +10,11 @@ Unchanged from the C++ build:
 - LED strip `DIN` → **D6 (PD6)**
 - MPU6050: SDA → A4, SCL → A5; serial debug at 115200 baud
 
-The WS2812B driver uses cycle-counted inline-assembly bit-banging
-(`rustyfarian-avr-ws2812`) because D6 is not connected to any hardware
-peripheral capable of WS2812 output (hardware SPI is fixed to D11 MOSI / D13
-SCK). Interrupts are disabled for the ~540 us frame, matching the previous
-FastLED configuration.
+The WS2812B driver uses cycle-exact inline-assembly bit-banging (Adafruit
+NeoPixel timing, 20 cycles/bit, whole byte in one asm block) on D6 because D6
+is not connected to any hardware peripheral capable of WS2812 output (hardware
+SPI is fixed to D11 MOSI / D13 SCK). Interrupts are disabled for the ~540 us
+frame, matching the previous FastLED configuration.
 
 ## Layout
 
@@ -64,8 +64,8 @@ avrdude -c arduino -p atmega328p -P /dev/cu.usbserial-XXXX -b 115200 -U flash:w:
 | Build | Flash | Static RAM |
 |---|---|---|
 | C++ (avr-gcc 7.3.0) | 22,124 B | 811 B |
-| Rust production (nightly-2026-10-31) | 21,220 B | 773 B |
-| Rust HIL test build (`--features hil`) | 29,840 B | 555 B |
+| Rust production (nightly-2026-10-31) | 21,284 B | 817 B |
+| Rust HIL test build (`--features hil`) | 29,336 B | 555 B |
 | Budget | 30,720 B | 2,048 B |
 
 Notes:

@@ -1,6 +1,7 @@
 #![no_std]
 #![no_main]
 #![feature(abi_avr_interrupt)]
+#![feature(asm_experimental_arch)]
 
 mod clock;
 #[cfg(not(feature = "hil"))]
@@ -285,9 +286,18 @@ fn main() -> ! {
     // hardware peripheral suitable for WS2812 output.
     let led_pin = pins.d6.into_output();
     #[cfg(not(feature = "hil"))]
-    let sda = pins.a4.into_pull_up_input();
-    #[cfg(not(feature = "hil"))]
-    let scl = pins.a5.into_pull_up_input();
+    let (sda, scl, sda_float_high, scl_float_high) = {
+        let sda = pins.a4.into_floating_input();
+        let scl = pins.a5.into_floating_input();
+        let sda_high = sda.is_high();
+        let scl_high = scl.is_high();
+        (
+            sda.into_pull_up_input(),
+            scl.into_pull_up_input(),
+            sda_high,
+            scl_high,
+        )
+    };
     let mut serial = arduino_hal::default_serial!(dp, pins, 115200);
     let mut ws = Ws2812::new(led_pin);
 
@@ -304,6 +314,25 @@ fn main() -> ! {
 
     #[cfg(not(feature = "hil"))]
     {
+        // I2C bus recovery: if the MCU was reset mid-transaction, a slave may
+        // still hold SDA low. Clock SCL nine times, then issue a STOP.
+        let mut sda_od = sda.into_opendrain_high();
+        let mut scl_od = scl.into_opendrain_high();
+        for _ in 0..9 {
+            scl_od.set_low();
+            arduino_hal::delay_us(5);
+            scl_od.set_high();
+            arduino_hal::delay_us(5);
+        }
+        scl_od.set_high();
+        arduino_hal::delay_us(5);
+        sda_od.set_low();
+        arduino_hal::delay_us(5);
+        sda_od.set_high();
+        arduino_hal::delay_us(5);
+        let sda = sda_od.into_pull_up_input();
+        let scl = scl_od.into_pull_up_input();
+
         let mut mpu = Mpu6050::new(arduino_hal::I2c::new(dp.TWI, sda, scl, 400_000));
         let mut eeprom = arduino_hal::Eeprom::new(dp.EEPROM);
 
@@ -316,6 +345,19 @@ fn main() -> ! {
                 .write_str("WARNING: MPU6050 not detected! Running in LED-only mode.\r\n");
             let _ = serial
                 .write_str("Connect IMU and reset, or continue without brake detection.\r\n");
+            let _ = ufmt::uwrite!(
+                &mut serial,
+                "I2C idle floating SDA={} SCL={}\r\n",
+                sda_float_high as u8,
+                scl_float_high as u8
+            );
+            let _ = serial.write_str("I2C scan (ACK):");
+            for addr in 0x08u8..=0x77u8 {
+                if mpu.probe(addr) {
+                    let _ = ufmt::uwrite!(&mut serial, " {}", addr);
+                }
+            }
+            let _ = serial.write_str("\r\n");
         }
 
         // Clear all LEDs on boot.
