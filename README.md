@@ -15,9 +15,18 @@ This project evolved out of my shared passion for night sledging, often together
 
 ## Software
 
-This firmware was mainly vibe-coded and includes IMU readout functionality, fusion of accelerometer/gyroscope using [Madgwick filter](https://courses.cs.washington.edu/courses/cse466/14au/labs/l4/madgwick_internal_report.pdf), brake detection and LED control logic. Furthermore, the accelerometer and gyroscope biases can be calibrated and stored inside the microcontroller's flash memory. PR's are welcome!
+The firmware includes IMU readout functionality, fusion of accelerometer/gyroscope using [Madgwick filter](https://courses.cs.washington.edu/courses/cse466/14au/labs/l4/madgwick_internal_report.pdf), brake detection and LED control logic. The accelerometer and gyroscope biases can be calibrated and stored in EEPROM. PR's are welcome!
 
-The original C++ firmware (PlatformIO) lives at the repository root. A Rust port with host tests and a HIL test mode lives in [`rust/`](rust/) (see [`rust/README.md`](rust/README.md)). Both target the same hardware and wiring (LED strip on D6).
+Two variants target the same hardware and wiring (LED strip on D6):
+
+| Variant | Flash | Static RAM | IMU update rate* |
+|---|---|---|---|
+| C++ (PlatformIO, `src/`) | 21,228 B | 779 B | ~262 Hz |
+| Rust (Cargo, `rust/`) | 22,272 B | 771 B | ~351 Hz |
+
+\*Measured on the same Arduino Nano (ATmega328P, 16 MHz). Usable budget: 30,720 B flash / 2,048 B RAM.
+
+The Rust variant includes host tests and a HIL test mode; see [`rust/README.md`](rust/README.md) for details.
 
 ## Hardware
 
@@ -32,7 +41,9 @@ Some custom housings were designed and 3D printed to incorporate the microntroll
 - [IP68 rated USB-C connector](https://www.amazon.de/dp/B0DWSJCYSJ?ref=ppx_yo2ov_dt_b_fed_asin_title&th=1)
 - [USB-C cables](amazon.de/dp/B0BF4ZSFT1?ref=ppx_yo2ov_dt_b_fed_asin_title)
 
-## Quick Start (C++ / PlatformIO)
+## Build
+
+### C++ (PlatformIO)
 
 ```bash
 brew install platformio
@@ -40,9 +51,9 @@ cd litsled
 pio run --target upload
 ```
 
-## Quick Start (Rust)
+### Rust (Cargo)
 
-Prerequisites: Rust via `rustup` (the pinned nightly and `rust-src` are installed automatically from `rust/rust-toolchain.toml`) plus the native AVR linker and uploader:
+Prerequisites: `rustup` and the native AVR linker/uploader:
 
 ```bash
 brew tap osx-cross/avr
@@ -50,22 +61,14 @@ brew trust osx-cross/avr
 brew install osx-cross/avr/avr-gcc@9 avrdude
 ```
 
-Build, test and flash the firmware:
+The pinned nightly toolchain is installed automatically from `rust/rust-toolchain.toml`.
 
 ```bash
 cd rust
-cargo test -p litsled-core      # host unit tests + golden fixture replay
-cargo fw                        # build production firmware
+cargo test -p litsled-core      # host tests
+cargo fw                        # build firmware
 avr-objcopy -O ihex -R .eeprom target/avr-none/release/litsled-fw.elf /tmp/litsled-fw.hex
 avrdude -c arduino -p atmega328p -P /dev/cu.usbserial-XXXX -b 115200 -U flash:w:/tmp/litsled-fw.hex:i
 ```
 
-HIL test mode (MPU6050 emulator, no sensor needed, does not touch EEPROM):
-
-```bash
-cargo fw-hil                    # build test firmware
-# flash it the same way as above, then open a serial console at 115200 baud:
-screen /dev/cu.usbserial-XXXX 115200
-```
-
-The test console offers selectable sleigh-riding scenarios (`1`-`9`, `n`, `r`, `p`, `a`, `?`); see [`rust/README.md`](rust/README.md) for the scenario table. If you have `ravedude` installed (`cargo install ravedude`), `cargo fwr` and `cargo fwr-hil` build and flash in one step.
+With `ravedude` installed (`cargo install ravedude`), `cargo fwr` builds and flashes in one step.
