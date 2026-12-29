@@ -21,10 +21,10 @@ Two variants target the same hardware and wiring (LED strip on D6):
 
 | Variant | Flash | Static RAM | IMU update rate* |
 |---|---|---|---|
-| C++ (PlatformIO, `src/`) | 22,124 B | 811 B | ~260 Hz |
+| C++ (PlatformIO, `src/`) | 22,124 B | 811 B | ~262 Hz† |
 | Rust (Cargo, `rust/`) | 21,284 B | 817 B | ~200 Hz |
 
-\*Measured IMU loop rate on the same Arduino Nano (ATmega328P, 16 MHz; nominal cadence 500 Hz, limited by CPU time per sample). Usable budget: 30,720 B flash / 2,048 B RAM.
+\*Measured IMU loop rate on the same Arduino Nano (ATmega328P, 16 MHz; nominal cadence 500 Hz, CPU-limited). \†C++ rate was measured before the velocity-filter change and has not been re-measured. Usable budget: 30,720 B flash / 2,048 B RAM.
 
 ## Hardware
 
