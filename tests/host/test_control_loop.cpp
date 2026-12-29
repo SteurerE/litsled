@@ -90,7 +90,7 @@ TEST_CASE(fixture_madgwick_vectors_replay) {
 
 TEST_CASE(fixture_control_loop_trace_replay) {
     const auto rows = readCsv("control_loop_trace.csv");
-    CHECK_EQ(rows.size(), (size_t)3500);
+    CHECK_EQ(rows.size(), (size_t)4000);
 
     state_estimator::StateEstimator estimator;
     estimator.begin(500.0f);
@@ -121,7 +121,7 @@ TEST_CASE(fixture_control_loop_trace_replay) {
 
         estimator.setDeltaTime(0.002f);
         const state_estimator::AttitudeSample out = estimator.update(sample);
-        detector.update(out.accelX, tMs);
+        detector.update(out.brakeAccelX, out.forwardSpeed, tMs);
 
         if (tMs - lastLedUpdate >= 20) {
             lastLedUpdate = tMs;
@@ -157,10 +157,10 @@ TEST_CASE(fixture_control_loop_trace_replay) {
     // Golden state timeline: brake confirmed 50 ms after threshold crossing,
     // light held for 1000 ms, release debounced for 50 ms.
     const std::vector<std::pair<uint32_t, int>> expectedTransitions = {
-        {508, (int)BrakeState::PENDING},  {558, (int)BrakeState::BRAKING},
-        {1558, (int)BrakeState::RELEASING}, {1608, (int)BrakeState::IDLE},
-        {1708, (int)BrakeState::PENDING}, {1758, (int)BrakeState::BRAKING},
-        {2758, (int)BrakeState::RELEASING}, {2808, (int)BrakeState::IDLE},
+        {1008, (int)BrakeState::PENDING},  {1058, (int)BrakeState::BRAKING},
+        {2058, (int)BrakeState::RELEASING}, {2108, (int)BrakeState::IDLE},
+        {3108, (int)BrakeState::PENDING}, {3158, (int)BrakeState::BRAKING},
+        {4158, (int)BrakeState::RELEASING}, {4208, (int)BrakeState::IDLE},
     };
     CHECK_EQ(transitions.size(), expectedTransitions.size());
     for (size_t i = 0; i < transitions.size() && i < expectedTransitions.size(); i++) {
@@ -179,18 +179,18 @@ TEST_CASE(fixture_control_loop_trace_replay) {
     // t=300: IDLE, blink off -> odd also 45.
     CHECK_STR_EQ(rowAt(300)[16], "45:0:0");
     CHECK_STR_EQ(rowAt(300)[17], "45:0:0");
-    // t=520: PENDING -> brake light still idle pattern (not full red).
-    CHECK_EQ(toI(rowAt(520)[12]), (int)BrakeState::PENDING);
-    CHECK_STR_EQ(rowAt(520)[16], "45:0:0");
-    CHECK_STR_EQ(rowAt(520)[17], "45:0:0");
-    // t=600: BRAKING -> solid red.
-    CHECK_EQ(toI(rowAt(600)[12]), (int)BrakeState::BRAKING);
-    CHECK_STR_EQ(rowAt(600)[16], "255:0:0");
-    CHECK_STR_EQ(rowAt(600)[17], "255:0:0");
-    // t=1620: IDLE between brake events, blink on (1620 % 700 = 220 < 250).
-    CHECK_EQ(toI(rowAt(1620)[12]), (int)BrakeState::IDLE);
-    CHECK_STR_EQ(rowAt(1620)[16], "45:0:0");
-    CHECK_STR_EQ(rowAt(1620)[17], "75:0:0");
-    // t=1700: still IDLE but blink off (1700 % 700 = 300 >= 250).
-    CHECK_STR_EQ(rowAt(1700)[17], "45:0:0");
+    // t=1020: PENDING -> brake light still idle pattern (not full red).
+    CHECK_EQ(toI(rowAt(1020)[12]), (int)BrakeState::PENDING);
+    CHECK_STR_EQ(rowAt(1020)[16], "45:0:0");
+    CHECK_STR_EQ(rowAt(1020)[17], "45:0:0");
+    // t=1100: BRAKING -> solid red.
+    CHECK_EQ(toI(rowAt(1100)[12]), (int)BrakeState::BRAKING);
+    CHECK_STR_EQ(rowAt(1100)[16], "255:0:0");
+    CHECK_STR_EQ(rowAt(1100)[17], "255:0:0");
+    // t=2120: IDLE between brake events, blink on (2120 % 700 = 20 < 250).
+    CHECK_EQ(toI(rowAt(2120)[12]), (int)BrakeState::IDLE);
+    CHECK_STR_EQ(rowAt(2120)[16], "45:0:0");
+    CHECK_STR_EQ(rowAt(2120)[17], "75:0:0");
+    // t=2400: still IDLE but blink off (2400 % 700 = 300 >= 250).
+    CHECK_STR_EQ(rowAt(2400)[17], "45:0:0");
 }

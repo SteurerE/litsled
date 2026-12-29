@@ -108,7 +108,7 @@ struct IMUData {
 // ============== Function Declarations ==============
 bool initMPU6050();
 void updateIMU();
-void updateBrakeDetection(float rawAccelX);
+void updateBrakeDetection(float rawAccelX, float forwardSpeed);
 void updateLEDs();
 void printIMUData();
 bool loadCalibration();
@@ -284,12 +284,12 @@ void updateIMU() {
     imuData.gravityX = out.gravityX;
 
     // Apply filtering and brake detection
-    updateBrakeDetection(imuData.accelX);
+    updateBrakeDetection(out.brakeAccelX, out.forwardSpeed);
 }
 
 // ============== Brake Detection ==============
-void updateBrakeDetection(float rawAccelX) {
-    brakeDetector.update(rawAccelX, (uint32_t)millis());
+void updateBrakeDetection(float rawAccelX, float forwardSpeed) {
+    brakeDetector.update(rawAccelX, forwardSpeed, (uint32_t)millis());
 
     imuData.accelForwardFiltered = brakeDetector.accelForwardFiltered;
     imuData.isBraking = brakeDetector.isBraking;

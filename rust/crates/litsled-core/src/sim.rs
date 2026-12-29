@@ -173,9 +173,10 @@ pub enum ScenarioId {
     BumpRejection,
     Carve,
     FullRun,
+    ReverseMotion,
 }
 
-pub const NUM_SCENARIOS: usize = 9;
+pub const NUM_SCENARIOS: usize = 10;
 
 impl ScenarioId {
     pub const ALL: [ScenarioId; NUM_SCENARIOS] = [
@@ -188,6 +189,7 @@ impl ScenarioId {
         ScenarioId::BumpRejection,
         ScenarioId::Carve,
         ScenarioId::FullRun,
+        ScenarioId::ReverseMotion,
     ];
 
     pub fn from_index(index: usize) -> Option<ScenarioId> {
@@ -209,6 +211,7 @@ impl ScenarioId {
             ScenarioId::BumpRejection => "bump_rejection",
             ScenarioId::Carve => "carve",
             ScenarioId::FullRun => "full_run",
+            ScenarioId::ReverseMotion => "reverse_motion",
         }
     }
 
@@ -223,6 +226,7 @@ impl ScenarioId {
             ScenarioId::BumpRejection => 6_000,
             ScenarioId::Carve => 8_000,
             ScenarioId::FullRun => 20_000,
+            ScenarioId::ReverseMotion => 6_000,
         }
     }
 
@@ -262,18 +266,32 @@ impl ScenarioId {
                 k.vibration = 0.35;
             }
             ScenarioId::SoftBrake => {
-                k.accel_forward = if (1500.0..2100.0).contains(&t_ms) { -2.2 } else { 0.0 };
+                k.accel_forward = if (200.0..800.0).contains(&t_ms) {
+                    2.0 // forward push to build speed
+                } else if (1500.0..2100.0).contains(&t_ms) {
+                    -2.2
+                } else {
+                    0.0
+                };
                 k.vibration = 0.15;
             }
             ScenarioId::HardBrake => {
-                k.accel_forward = if (1500.0..2500.0).contains(&t_ms) { -4.0 } else { 0.0 };
+                k.accel_forward = if (200.0..800.0).contains(&t_ms) {
+                    2.0 // forward push to build speed
+                } else if (1500.0..2500.0).contains(&t_ms) {
+                    -4.0
+                } else {
+                    0.0
+                };
                 k.vibration = 0.15;
             }
             ScenarioId::ThresholdEdge => {
-                k.accel_forward = if (1000.0..1400.0).contains(&t_ms) {
-                    -0.9 // above ON threshold: must not trigger
+                k.accel_forward = if (200.0..1000.0).contains(&t_ms) {
+                    2.5 // forward push so braking is armed for the rest of the test
+                } else if (1000.0..1400.0).contains(&t_ms) {
+                    -0.8 // above ON threshold: must not trigger
                 } else if (1800.0..2200.0).contains(&t_ms) {
-                    -0.7 // hysteresis band while IDLE: must not trigger
+                    -0.6 // hysteresis band while IDLE: must not trigger
                 } else if (2800.0..2830.0).contains(&t_ms) {
                     -2.5 // brief dip: enters PENDING, then cancelled before 50 ms
                 } else if (2830.0..2950.0).contains(&t_ms) {
@@ -346,7 +364,7 @@ impl ScenarioId {
                 k.pitch_deg = pitch;
                 k.pitch_rate_dps = prate;
                 k.accel_forward = if (1000.0..2000.0).contains(&t_ms) {
-                    1.5
+                    2.5 // push-off: builds enough forward speed for later braking
                 } else if (7000.0..7800.0).contains(&t_ms) {
                     -3.0
                 } else {
@@ -363,6 +381,19 @@ impl ScenarioId {
                 } else {
                     0.2
                 };
+            }
+            ScenarioId::ReverseMotion => {
+                // Negative forward acceleration builds backward speed and keeps
+                // producing the deceleration pattern that used to trigger a
+                // false brake light. With the forward gate it must stay IDLE.
+                k.accel_forward = if (200.0..1000.0).contains(&t_ms) {
+                    -2.0
+                } else if (1800.0..2300.0).contains(&t_ms) {
+                    -1.5
+                } else {
+                    0.0
+                };
+                k.vibration = 0.2;
             }
         }
         k

@@ -20,6 +20,7 @@ public:
     float q2 = 0.0f;
     float q3 = 0.0f;
     float invSampleFreq = 0.01f;  // 1/sampleFreq for integration
+    float beta = madgwick::kBeta;  // 1.0 main filter; much lower for velocity estimate
 
     void begin(float freq) { invSampleFreq = 1.0f / freq; }
     void setDeltaTime(float dt) { invSampleFreq = dt; }  // Use actual dt
@@ -77,10 +78,10 @@ public:
                 s0 *= recipNorm; s1 *= recipNorm; s2 *= recipNorm; s3 *= recipNorm;
 
                 // Apply feedback step
-                qDot1 -= madgwick::kBeta * s0;
-                qDot2 -= madgwick::kBeta * s1;
-                qDot3 -= madgwick::kBeta * s2;
-                qDot4 -= madgwick::kBeta * s3;
+                qDot1 -= beta * s0;
+                qDot2 -= beta * s1;
+                qDot3 -= beta * s2;
+                qDot4 -= beta * s3;
             }
         }
 

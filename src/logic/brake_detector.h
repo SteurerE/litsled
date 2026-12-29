@@ -2,6 +2,10 @@
 
 // Hardware-independent brake detection: median -> EMA -> threshold hysteresis
 // -> IDLE/PENDING/BRAKING/RELEASING state machine.
+//
+// Braking is only armed while the sled moves forward: IDLE -> PENDING needs
+// forwardSpeed >= BRAKE_MIN_FORWARD_SPEED_MPS. Once braking is confirmed the
+// hold/debounce state machine is latched and no longer depends on speed.
 
 #include <stdint.h>
 
@@ -18,6 +22,9 @@ constexpr float BRAKE_THRESHOLD_OFF = -0.5f;  // Release braking when accel rise
 constexpr uint32_t BRAKE_MIN_DURATION_MS = 50;  // Minimum duration to confirm brake
 constexpr uint32_t BRAKE_DEBOUNCE_MS = 50;      // Debounce time after release
 constexpr uint32_t BRAKE_HOLD_TIME_MS = 1000;   // Minimum time brake light stays on
+
+// Minimum forward speed (m/s) required to arm brake detection.
+constexpr float BRAKE_MIN_FORWARD_SPEED_MPS = 0.5f;
 
 enum class BrakeState : uint8_t {
     IDLE,       // No braking, waiting for threshold
@@ -40,20 +47,21 @@ public:
     bool isBraking = false;
     bool brakePending = false;
 
-    void update(float rawAccelX, uint32_t nowMs) {
+    void update(float rawAccelX, float forwardSpeed, uint32_t nowMs) {
         // Stage 1: filters (median -> EMA)
         const float medianFiltered = medianFilter.update(rawAccelX);
         const float filtered = emaFilter.update(medianFiltered);
         accelForwardFiltered = filtered;
 
-        // Stage 2: threshold checks
+        // Stage 2: threshold checks and forward-motion gate
         const bool belowOnThreshold = (filtered < BRAKE_THRESHOLD_ON);
         const bool aboveOffThreshold = (filtered > BRAKE_THRESHOLD_OFF);
+        const bool movingForward = forwardSpeed >= BRAKE_MIN_FORWARD_SPEED_MPS;
 
         // Stage 3: state machine
         switch (state) {
             case BrakeState::IDLE:
-                if (belowOnThreshold) {
+                if (belowOnThreshold && movingForward) {
                     state = BrakeState::PENDING;
                     stateEntryTime = nowMs;
                 }
@@ -83,6 +91,7 @@ public:
                     // Re-engaged brake before debounce finished -> back to BRAKING
                     state = BrakeState::BRAKING;
                 } else if ((uint32_t)(nowMs - stateEntryTime) >= BRAKE_DEBOUNCE_MS) {
+                    // Debounce complete -> back to IDLE
                     state = BrakeState::IDLE;
                 }
                 break;

@@ -1,6 +1,14 @@
 //! Brake detection: median -> EMA -> threshold hysteresis state machine.
 //! Ported from `src/logic/brake_detector.h`.
+//!
+//! Braking is only armed while the sled is moving forward. `forward_speed` is
+//! estimated in the state estimator using a low-beta orientation filter (the
+//! main filter absorbs sustained acceleration into pitch and cannot estimate
+//! speed). `IDLE -> PENDING` requires `forward_speed >=
+//! BRAKE_MIN_FORWARD_SPEED_MPS`. Once braking is confirmed, the existing
+//! hold/debounce state machine is latched and does not depend on speed.
 
+use crate::estimator::BRAKE_MIN_FORWARD_SPEED_MPS;
 use crate::filters::{EmaFilter, MedianFilter};
 
 pub const BRAKE_EMA_ALPHA: f32 = 0.15;
@@ -55,20 +63,21 @@ impl BrakeDetector {
         Self::default()
     }
 
-    pub fn update(&mut self, raw_accel_x: f32, now_ms: u32) {
+    pub fn update(&mut self, raw_accel_x: f32, forward_speed: f32, now_ms: u32) {
         // Stage 1: filters (median -> EMA)
         let median_filtered = self.median_filter.update(raw_accel_x);
         let filtered = self.ema_filter.update(median_filtered);
         self.accel_forward_filtered = filtered;
 
-        // Stage 2: threshold checks
+        // Stage 2: threshold checks and forward-motion gate
         let below_on_threshold = filtered < BRAKE_THRESHOLD_ON;
         let above_off_threshold = filtered > BRAKE_THRESHOLD_OFF;
+        let moving_forward = forward_speed >= BRAKE_MIN_FORWARD_SPEED_MPS;
 
         // Stage 3: state machine
         match self.state {
             BrakeState::Idle => {
-                if below_on_threshold {
+                if below_on_threshold && moving_forward {
                     self.state = BrakeState::Pending;
                     self.state_entry_time = now_ms;
                 }

@@ -249,7 +249,7 @@ fn print_hil_menu<S: uWrite>(serial: &mut S) {
         let _ = serial.write_str(id.name());
         let _ = ufmt::uwrite!(serial, " ({} ms)\r\n", id.duration_ms());
     }
-    let _ = serial.write_str("keys: 1-9 select  n=next  r=restart  p=pause  a=auto-cycle  ?=menu\r\n");
+    let _ = serial.write_str("keys: 1-9,0 select  n=next  r=restart  p=pause  a=auto-cycle  ?=menu\r\n");
 }
 
 #[cfg(feature = "hil")]
@@ -260,6 +260,7 @@ fn hil_print_status<S: uWrite>(
     pitch: f32,
     roll: f32,
     accel_x: f32,
+    speed: f32,
     detector: &BrakeDetector,
 ) {
     let _ = serial.write_str(scenario.name());
@@ -269,6 +270,8 @@ fn hil_print_status<S: uWrite>(
     write_fixed(serial, roll, 1);
     let _ = serial.write_str("\t");
     write_fixed(serial, accel_x, 2);
+    let _ = serial.write_str("\t");
+    write_fixed(serial, speed, 1);
     let _ = serial.write_str("\t");
     let _ = ufmt::uwrite!(serial, "{}\r\n", state_name(detector.state));
 }
@@ -385,7 +388,7 @@ fn main() -> ! {
 
                     if let Ok(sample) = mpu.read_motion() {
                         attitude = estimator.update(&sample);
-                        detector.update(attitude.accel_x, now_ms);
+                        detector.update(attitude.brake_accel_x, attitude.forward_speed, now_ms);
                     }
                 }
 
@@ -445,6 +448,7 @@ fn main() -> ! {
 
             if let Ok(cmd) = serial.read() {
                 match cmd {
+                    b'0' => requested = Some(9),
                     b'1'..=b'9' => {
                         let idx = (cmd - b'1') as usize;
                         if idx < NUM_SCENARIOS {
@@ -526,7 +530,7 @@ fn main() -> ! {
                     estimator.set_delta_time(dt);
                     let sample = player.next_sample(dt);
                     attitude = estimator.update(&sample);
-                    detector.update(attitude.accel_x, now_ms);
+                    detector.update(attitude.brake_accel_x, attitude.forward_speed, now_ms);
 
                     if player.is_done() {
                         if auto_cycle {
@@ -551,6 +555,7 @@ fn main() -> ! {
                         estimator.pitch(),
                         estimator.roll(),
                         attitude.accel_x,
+                        attitude.forward_speed,
                         &detector,
                     );
                 }

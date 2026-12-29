@@ -63,9 +63,9 @@ avrdude -c arduino -p atmega328p -P /dev/cu.usbserial-XXXX -b 115200 -U flash:w:
 
 | Build | Flash | Static RAM |
 |---|---|---|
-| C++ (avr-gcc 7.3.0) | 21,228 B | 779 B |
-| Rust production (nightly-2026-10-31) | 22,272 B | 771 B |
-| Rust HIL test build (`--features hil`) | 30,272 B | 533 B |
+| C++ (avr-gcc 7.3.0) | 22,124 B | 811 B |
+| Rust production (nightly-2026-10-31) | 21,220 B | 773 B |
+| Rust HIL test build (`--features hil`) | 29,840 B | 555 B |
 | Budget | 30,720 B | 2,048 B |
 
 Notes:
@@ -93,7 +93,12 @@ Notes:
   the C++ check (bits 6:1, accepts 0x34 / 0x0C / 0x3A) and detects it as 0x0C.
 - `'c'` serial recalibration works and the Rust-written calibration was read
   back successfully by the C++ firmware (EEPROM layout compatibility verified).
-- Measured update rate: ~351 Hz (Rust) vs ~262 Hz (C++ reference).
+- Measured update rate: ~200 Hz (Rust production) vs ~262 Hz (C++ reference).
+  The Rust build uses `opt-level = "z"` and a second low-beta Madgwick filter
+  for the forward-speed gate.
+- Forward-only braking verified via HIL: `soft_brake` / `hard_brake` trigger
+  at 1.5 s with the expected 50 ms confirm, 1 s hold, 50 ms debounce;
+  `reverse_motion` stays IDLE.
 - Still manual: visual LED check and brake-light activation require physically
   moving/tilting the sled (not possible from serial).
 
@@ -111,22 +116,33 @@ vibration and short bumps. Deterministic PRNG seeds make runs repeatable.
 
 Serial menu at 115200 baud:
 
-- `1`..`9` select scenario, `n` next, `r` restart, `p` pause/resume,
-  `a` toggle auto-cycle (advances after scenario end + 1 s), `?` menu.
-- Status lines print scenario name, simulated time, pitch/roll, linear X accel
-  and brake state; expected LED behaviour is listed below.
+- `1`..`9` and `0` select scenarios 1–10, `n` next, `r` restart,
+  `p` pause/resume, `a` toggle auto-cycle (advances after scenario end + 1 s),
+  `?` menu.
+- Status lines print scenario name, simulated time, pitch/roll, linear X accel,
+  estimated forward speed and brake state; expected LED behaviour is listed
+  below.
+
+Brake detection is gated to forward motion: a low-beta Madgwick filter feeds a
+forward-speed estimate (minimum 0.5 m/s), and `IDLE -> PENDING` only fires while
+the sled moves forward. Rearward acceleration or rolling backwards stays IDLE.
+Once braking starts, the existing 1 s hold / 50 ms debounce state machine is
+latched. The forward axis is assumed to be +X; if the sensor is mounted
+reversed, set `VELOCITY_FILTER`/`FORWARD` sign constants accordingly (see
+`estimator.rs`).
 
 | # | Scenario | Duration | Expected LEDs / state |
 |---|---|---|---|
 | 1 | `flat_idle` | 5 s | IDLE; idle blink 700 ms period / 250 ms on; rainbow slow (+30/update) |
 | 2 | `downhill_mild` | 8 s | pitch 0→8→0; rainbow speeds up (~+78/update) |
 | 3 | `downhill_steep_uphill` | 10 s | pitch +25° then −30°; rainbow clamps at +150 then reverses to −150 |
-| 4 | `soft_brake` | 6 s | −2.2 m/s² for 0.6 s → PENDING → BRAKE! → RELEASING → IDLE; solid red brake LEDs during BRAKING/RELEASING |
-| 5 | `hard_brake` | 6 s | −4.0 m/s² for 1 s → same timeline, stronger onset |
-| 6 | `threshold_edge` | 5 s | sub-threshold and hysteresis-band pulses + 30 ms dip → PENDING cancelled within 50 ms; never BRAKING |
+| 4 | `soft_brake` | 6 s | forward push, then −2.2 m/s² for 0.6 s → PENDING → BRAKE! → RELEASING → IDLE; solid red brake LEDs during BRAKING/RELEASING |
+| 5 | `hard_brake` | 6 s | forward push, then −4.0 m/s² for 1 s → same timeline, stronger onset |
+| 6 | `threshold_edge` | 5 s | forward push, then sub-threshold and hysteresis-band pulses + 30 ms dip → PENDING cancelled within 50 ms; never BRAKING |
 | 7 | `bump_rejection` | 6 s | 1.2–1.3 g short bumps every 700 ms → median filter rejects; stays IDLE |
 | 8 | `carve` | 8 s | pitch 15°, roll ±12°, yaw ±45 °/s, vibration → rainbow varies with pitch, IDLE |
 | 9 | `full_run` | 20 s | push → downhill → hard brake → release → uphill → idle; one brake cycle |
+| 10 (`0`) | `reverse_motion` | 6 s | backward acceleration only → forward-speed gate keeps it IDLE |
 
 Manual flash example:
 

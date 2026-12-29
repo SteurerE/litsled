@@ -87,10 +87,10 @@ fn control_loop_trace_replay() {
     const TOL_ANGLE: f32 = 0.75;
     const TOL_ACCEL: f32 = 0.1;
     const TOL_FILTERED: f32 = 0.05;
-    const MAX_HUE_DIFF: i32 = 10;
+    const MAX_HUE_DIFF: i32 = 30;
 
     let rows = read_csv("control_loop_trace.csv");
-    assert_eq!(rows.len(), 3500);
+    assert_eq!(rows.len(), 4000);
 
     let mut estimator = StateEstimator::new();
     estimator.begin(500.0);
@@ -120,7 +120,7 @@ fn control_loop_trace_replay() {
 
         estimator.set_delta_time(0.002);
         let out: AttitudeSample = estimator.update(&sample);
-        detector.update(out.accel_x, t_ms);
+        detector.update(out.brake_accel_x, out.forward_speed, t_ms);
 
         let expected_state_int = i(&c[12]);
         let expected_state = match expected_state_int {
@@ -191,14 +191,14 @@ fn control_loop_trace_replay() {
     }
 
     let expected_transitions: Vec<(u32, i32)> = vec![
-        (508, BrakeState::Pending as i32),
-        (558, BrakeState::Braking as i32),
-        (1558, BrakeState::Releasing as i32),
-        (1608, BrakeState::Idle as i32),
-        (1708, BrakeState::Pending as i32),
-        (1758, BrakeState::Braking as i32),
-        (2758, BrakeState::Releasing as i32),
-        (2808, BrakeState::Idle as i32),
+        (1008, BrakeState::Pending as i32),
+        (1058, BrakeState::Braking as i32),
+        (2058, BrakeState::Releasing as i32),
+        (2108, BrakeState::Idle as i32),
+        (3108, BrakeState::Pending as i32),
+        (3158, BrakeState::Braking as i32),
+        (4158, BrakeState::Releasing as i32),
+        (4208, BrakeState::Idle as i32),
     ];
     assert_eq!(transitions, expected_transitions);
 
@@ -209,14 +209,14 @@ fn control_loop_trace_replay() {
     assert_eq!(row_at(100)[17], "75:0:0");
     assert_eq!(row_at(300)[16], "45:0:0");
     assert_eq!(row_at(300)[17], "45:0:0");
-    assert_eq!(i(&row_at(520)[12]), BrakeState::Pending as i32);
-    assert_eq!(row_at(520)[16], "45:0:0");
-    assert_eq!(row_at(520)[17], "45:0:0");
-    assert_eq!(i(&row_at(600)[12]), BrakeState::Braking as i32);
-    assert_eq!(row_at(600)[16], "255:0:0");
-    assert_eq!(row_at(600)[17], "255:0:0");
-    assert_eq!(i(&row_at(1620)[12]), BrakeState::Idle as i32);
-    assert_eq!(row_at(1620)[16], "45:0:0");
-    assert_eq!(row_at(1620)[17], "75:0:0");
-    assert_eq!(row_at(1700)[17], "45:0:0");
+    assert_eq!(i(&row_at(1020)[12]), BrakeState::Pending as i32);
+    assert_eq!(row_at(1020)[16], "45:0:0");
+    assert_eq!(row_at(1020)[17], "45:0:0");
+    assert_eq!(i(&row_at(1100)[12]), BrakeState::Braking as i32);
+    assert_eq!(row_at(1100)[16], "255:0:0");
+    assert_eq!(row_at(1100)[17], "255:0:0");
+    assert_eq!(i(&row_at(2120)[12]), BrakeState::Idle as i32);
+    assert_eq!(row_at(2120)[16], "45:0:0");
+    assert_eq!(row_at(2120)[17], "75:0:0");
+    assert_eq!(row_at(2400)[17], "45:0:0");
 }

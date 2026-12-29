@@ -44,7 +44,7 @@ fn run_scenario(id: ScenarioId, seed: u32) -> RunResult {
         let sample = player.next_sample(0.002);
         est.set_delta_time(0.002);
         let out = est.update(&sample);
-        det.update(out.accel_x, t_ms);
+        det.update(out.brake_accel_x, out.forward_speed, t_ms);
 
         let pitch = est.pitch();
         let roll = est.roll();
@@ -260,6 +260,12 @@ fn threshold_edge_never_brakes_and_cancels_pending() {
 }
 
 #[test]
+fn reverse_motion_never_brakes() {
+    let r = run_scenario(ScenarioId::ReverseMotion, 51);
+    assert!(r.transitions.is_empty(), "unexpected {:?}", r.transitions);
+}
+
+#[test]
 fn bump_train_is_rejected_and_stays_idle() {
     let r = run_scenario(ScenarioId::BumpRejection, 48);
     assert!(r.transitions.is_empty(), "unexpected {:?}", r.transitions);
@@ -325,4 +331,5 @@ fn all_scenarios_have_names_durations_and_deterministic_samples() {
     }
     assert!(ScenarioId::from_index(NUM_SCENARIOS).is_none());
 }
+
 

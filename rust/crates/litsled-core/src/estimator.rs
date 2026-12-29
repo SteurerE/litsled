@@ -7,11 +7,23 @@
 //! formula). Angles are computed on demand via `pitch()` / `roll()`.
 
 use crate::madgwick::MadgwickFilter;
+use crate::math::fabsf;
 
 pub const G: f32 = 9.81; // m/s^2
 pub const PI: f32 = 3.14159265358979323846;
 pub const ACCEL_LSB_PER_G: f32 = 16384.0; // +-2g range
 pub const GYRO_LSB_PER_DPS: f32 = 131.0; // +-250 deg/s range
+
+/// Low-beta orientation filter used only for velocity estimation. The main
+/// filter (beta 1.0) absorbs sustained linear acceleration into pitch/roll,
+/// which makes it unsuitable for integrating speed. This filter trusts the
+/// gyro and only slowly corrects drift from the accelerometer.
+pub const VELOCITY_FILTER_BETA: f32 = 0.01;
+/// Minimum forward speed (m/s) required before braking can be armed.
+pub const BRAKE_MIN_FORWARD_SPEED_MPS: f32 = 0.5;
+const VELOCITY_DEADBAND_MPS2: f32 = 0.15;
+const VELOCITY_LEAK_MPS2: f32 = 0.2;
+const VELOCITY_MAX_MPS: f32 = 40.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ImuSample {
@@ -44,6 +56,14 @@ pub struct AttitudeSample {
     pub accel_x: f32,
     pub accel_y: f32,
     pub accel_z: f32,
+
+    /// Estimated forward speed (m/s, signed) from the low-beta velocity filter.
+    pub forward_speed: f32,
+    /// Gravity-compensated forward acceleration from the low-beta velocity
+    /// filter. Unlike `accel_x`, it does not absorb sustained acceleration
+    /// into pitch and therefore has no rebound transient at the end of a push;
+    /// this is the signal used for brake detection.
+    pub brake_accel_x: f32,
 }
 
 pub fn scale_raw_motion(
@@ -72,12 +92,30 @@ pub fn gravity_from_angles(pitch_deg: f32, roll_deg: f32) -> (f32, f32, f32) {
     (grav_x, grav_y, grav_z)
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub struct StateEstimator {
     pub filter: MadgwickFilter,
+    pub velocity_filter: MadgwickFilter,
     pub gyro_bias_x: f32,
     pub gyro_bias_y: f32,
     pub gyro_bias_z: f32,
+    pub forward_speed: f32,
+}
+
+impl Default for StateEstimator {
+    fn default() -> Self {
+        Self {
+            filter: MadgwickFilter::default(),
+            velocity_filter: MadgwickFilter {
+                beta: VELOCITY_FILTER_BETA,
+                ..MadgwickFilter::default()
+            },
+            gyro_bias_x: 0.0,
+            gyro_bias_y: 0.0,
+            gyro_bias_z: 0.0,
+            forward_speed: 0.0,
+        }
+    }
 }
 
 impl StateEstimator {
@@ -87,10 +125,12 @@ impl StateEstimator {
 
     pub fn begin(&mut self, sample_rate_hz: f32) {
         self.filter.begin(sample_rate_hz);
+        self.velocity_filter.begin(sample_rate_hz);
     }
 
     pub fn set_delta_time(&mut self, dt: f32) {
         self.filter.set_delta_time(dt);
+        self.velocity_filter.set_delta_time(dt);
     }
 
     pub fn pitch(&self) -> f32 {
@@ -112,6 +152,30 @@ impl StateEstimator {
         let grav_y = gy * G;
         let grav_z = gz * G;
 
+        // Velocity estimate from a low-beta orientation filter (gyro-driven,
+        // barely affected by linear acceleration).
+        self.velocity_filter
+            .update_imu(s.gx_dps, s.gy_dps, s.gz_dps, s.ax_g, s.ay_g, s.az_g);
+        let (vgx, _vgy, _vgz) = self.velocity_filter.get_gravity();
+        let linear_x = s.ax_g * G - vgx * G;
+        let dt = self.velocity_filter.inv_sample_freq;
+        let mut speed = self.forward_speed + linear_x * dt;
+        if fabsf(linear_x) < VELOCITY_DEADBAND_MPS2 {
+            let leak = VELOCITY_LEAK_MPS2 * dt;
+            if speed > 0.0 {
+                speed = if speed > leak { speed - leak } else { 0.0 };
+            } else if speed < 0.0 {
+                speed = if -speed > leak { speed + leak } else { 0.0 };
+            }
+        }
+        if speed < 0.0 {
+            // Forward speed cannot go below zero (sled stopped / rolling back).
+            speed = 0.0;
+        } else if speed > VELOCITY_MAX_MPS {
+            speed = VELOCITY_MAX_MPS;
+        }
+        self.forward_speed = speed;
+
         let raw_x = s.ax_g * G;
         let raw_y = s.ay_g * G;
         let raw_z = s.az_g * G;
@@ -124,6 +188,8 @@ impl StateEstimator {
             accel_x: raw_x - grav_x,
             accel_y: raw_y - grav_y,
             accel_z: raw_z - grav_z,
+            forward_speed: speed,
+            brake_accel_x: linear_x,
         }
     }
 }

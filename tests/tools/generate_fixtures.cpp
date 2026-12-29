@@ -111,7 +111,7 @@ void generateControlLoopTrace(const std::string& path) {
     uint32_t lastLedUpdate = 0;
     led_patterns::LedFrame frame{};
 
-    const int totalTicks = 3500;  // 7000 ms at 500 Hz
+    const int totalTicks = 4000;  // 8000 ms at 500 Hz
     int lastLoggedState = -1;
 
     for (int tick = 0; tick < totalTicks; tick++) {
@@ -121,24 +121,30 @@ void generateControlLoopTrace(const std::string& path) {
         float pitchDeg = 0.0f;
         float pitchRateDps = 0.0f;
 
-        if (t >= 500 && t < 1200) {
+        if (t >= 300 && t < 600) {
+            // Forward push-off: arms brake detection.
+            accelLinearX = 2.5f;
+        } else if (t >= 1000 && t < 1700) {
             // Sustained deceleration: -3 m/s^2 forward acceleration.
             accelLinearX = -3.0f;
-        } else if (t >= 1700 && t < 2200) {
+        } else if (t >= 2400 && t < 2700) {
+            // Second forward push-off (re-arm after the first brake sequence).
+            accelLinearX = 2.5f;
+        } else if (t >= 3100 && t < 3600) {
             // Short braking event (release before hold time expires).
             accelLinearX = -3.0f;
-        } else if (t >= 3000 && t < 4000) {
+        } else if (t >= 4000 && t < 5000) {
             // Rotate from 0 to +20 deg pitch at 20 deg/s.
-            pitchDeg = 20.0f * (float)(t - 3000) / 1000.0f;
+            pitchDeg = 20.0f * (float)(t - 4000) / 1000.0f;
             pitchRateDps = 20.0f;
-        } else if (t >= 4000 && t < 4800) {
+        } else if (t >= 5000 && t < 5800) {
             pitchDeg = 20.0f;
-        } else if (t >= 4800 && t < 6300) {
+        } else if (t >= 5800 && t < 7300) {
             // Rotate from +20 to -35 deg over 1.5 s.
-            const float frac = (float)(t - 4800) / 1500.0f;
+            const float frac = (float)(t - 5800) / 1500.0f;
             pitchDeg = 20.0f + frac * (-55.0f);
             pitchRateDps = -55.0f / 1.5f;
-        } else if (t >= 6300) {
+        } else if (t >= 7300) {
             pitchDeg = -35.0f;
         }
 
@@ -159,7 +165,7 @@ void generateControlLoopTrace(const std::string& path) {
 
         estimator.setDeltaTime(0.002f);
         const state_estimator::AttitudeSample out = estimator.update(sample);
-        detector.update(out.accelX, t);
+        detector.update(out.brakeAccelX, out.forwardSpeed, t);
 
         if (t - lastLedUpdate >= 20) {
             lastLedUpdate = t;

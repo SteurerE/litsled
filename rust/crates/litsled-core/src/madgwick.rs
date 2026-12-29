@@ -13,6 +13,7 @@ pub struct MadgwickFilter {
     pub q2: f32,
     pub q3: f32,
     pub inv_sample_freq: f32,
+    pub beta: f32,
 }
 
 impl Default for MadgwickFilter {
@@ -23,6 +24,7 @@ impl Default for MadgwickFilter {
             q2: 0.0,
             q3: 0.0,
             inv_sample_freq: 0.01,
+            beta: BETA,
         }
     }
 }
@@ -122,10 +124,10 @@ impl MadgwickFilter {
                 s3 *= recip_norm;
 
                 // Apply feedback step
-                q_dot1 -= BETA * s0;
-                q_dot2 -= BETA * s1;
-                q_dot3 -= BETA * s2;
-                q_dot4 -= BETA * s3;
+                q_dot1 -= self.beta * s0;
+                q_dot2 -= self.beta * s1;
+                q_dot3 -= self.beta * s2;
+                q_dot4 -= self.beta * s3;
             }
         }
 

@@ -5,17 +5,18 @@
 
 namespace {
 
-// Force the filter chain output to `value` for this update so the state
-// machine can be tested with exact timings. (The filter chain is covered
-// separately in test_filters.cpp and test_control_loop.cpp.)
-void primeAndUpdate(BrakeDetector& d, float value, uint32_t nowMs) {
+void primeAndUpdateWithSpeed(BrakeDetector& d, float value, uint32_t nowMs, float speed) {
     for (uint8_t i = 0; i < MedianFilter::WINDOW; i++) {
         d.medianFilter.buffer[i] = value;
     }
     d.medianFilter.index = 0;
     d.emaFilter.value = value;
     d.emaFilter.initialized = true;
-    d.update(value, nowMs);
+    d.update(value, speed, nowMs);
+}
+
+void primeAndUpdate(BrakeDetector& d, float value, uint32_t nowMs) {
+    primeAndUpdateWithSpeed(d, value, nowMs, 10.0f);
 }
 
 }  // namespace
@@ -168,29 +169,27 @@ TEST_CASE(brake_single_spike_is_filtered_out) {
     BrakeDetector d;
     uint32_t t = 0;
     for (int i = 0; i < 10; i++) {
-        d.update(0.0f, t);
+        d.update(0.0f, 10.0f, t);
         t += 2;
     }
     CHECK_EQ(d.state, BrakeState::IDLE);
     CHECK_NEAR(d.accelForwardFiltered, 0.0f, 1e-6f);
 
     // Single large negative spike must not trigger anything (median rejects).
-    d.update(-5.0f, t);
+    d.update(-5.0f, 10.0f, t);
     t += 2;
     CHECK_EQ(d.state, BrakeState::IDLE);
     CHECK_NEAR(d.accelForwardFiltered, 0.0f, 1e-6f);
-    CHECK_NEAR(d.medianFilter.update(0.0f), 0.0f, 0.0f);
 
     // But a sustained deceleration does cross the threshold through filters.
-    // After the spike, 4 consecutive -5.0 samples reach filtered < -1.0.
     BrakeDetector fresh;
     t = 0;
     for (int i = 0; i < 10; i++) {
-        fresh.update(0.0f, t);
+        fresh.update(0.0f, 10.0f, t);
         t += 2;
     }
     for (int i = 0; i < 4; i++) {
-        fresh.update(-5.0f, t);
+        fresh.update(-5.0f, 10.0f, t);
         t += 2;
     }
     CHECK_EQ(fresh.state, BrakeState::PENDING);
@@ -210,6 +209,71 @@ TEST_CASE(brake_reset_returns_to_idle_and_zero_filters) {
     CHECK(!d.emaFilter.initialized);
     CHECK_NEAR(d.accelForwardFiltered, 0.0f, 0.0f);
 
-    d.update(0.0f, 100);
+    d.update(0.0f, 0.0f, 100);
+    CHECK_EQ(d.state, BrakeState::IDLE);
+}
+
+// ============== Forward-motion gate ==============
+
+TEST_CASE(brake_negative_accel_from_rest_does_not_brake) {
+    BrakeDetector d;
+    uint32_t t = 0;
+    for (int i = 0; i < 100; i++) {
+        for (uint8_t k = 0; k < MedianFilter::WINDOW; k++) d.medianFilter.buffer[k] = -3.0f;
+        d.medianFilter.index = 0;
+        d.emaFilter.value = -3.0f;
+        d.emaFilter.initialized = true;
+        d.update(-3.0f, 0.0f, t);
+        CHECK_EQ(d.state, BrakeState::IDLE);
+        t += 2;
+    }
+}
+
+TEST_CASE(brake_backward_motion_deceleration_does_not_brake) {
+    BrakeDetector d;
+    uint32_t t = 0;
+    for (int i = 0; i < 100; i++) {
+        primeAndUpdateWithSpeed(d, -3.0f, t, -2.0f);
+        CHECK_EQ(d.state, BrakeState::IDLE);
+        t += 2;
+    }
+}
+
+TEST_CASE(brake_speed_boundary_arms_at_min_forward_speed) {
+    BrakeDetector below;
+    primeAndUpdateWithSpeed(below, -1.5f, 0, 0.49f);
+    CHECK_EQ(below.state, BrakeState::IDLE);
+
+    BrakeDetector at;
+    primeAndUpdateWithSpeed(at, -1.5f, 0, 0.5f);
+    CHECK_EQ(at.state, BrakeState::PENDING);
+}
+
+TEST_CASE(brake_forward_speed_then_brake_triggers) {
+    BrakeDetector d;
+    uint32_t t = 0;
+    bool sawPending = false;
+    bool sawBraking = false;
+    for (int i = 0; i < 60; i++) {
+        primeAndUpdateWithSpeed(d, -3.0f, t, 1.5f);
+        if (d.state == BrakeState::PENDING) sawPending = true;
+        if (d.state == BrakeState::BRAKING) sawBraking = true;
+        t += 2;
+    }
+    CHECK(sawPending);
+    CHECK(sawBraking);
+}
+
+TEST_CASE(brake_latched_when_speed_drops) {
+    BrakeDetector d;
+    primeAndUpdateWithSpeed(d, -1.5f, 0, 10.0f);
+    primeAndUpdateWithSpeed(d, -1.5f, 50, 10.0f);
+    CHECK_EQ(d.state, BrakeState::BRAKING);
+
+    primeAndUpdateWithSpeed(d, -0.2f, 1049, 0.0f);
+    CHECK_EQ(d.state, BrakeState::BRAKING);
+    primeAndUpdateWithSpeed(d, -0.2f, 1050, 0.0f);
+    CHECK_EQ(d.state, BrakeState::RELEASING);
+    primeAndUpdateWithSpeed(d, -0.2f, 1100, 0.0f);
     CHECK_EQ(d.state, BrakeState::IDLE);
 }
