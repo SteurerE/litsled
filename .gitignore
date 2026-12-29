@@ -15,6 +15,9 @@
 # Host unit test build output
 tests/host/build/
 
+# Rust build output
+rust/target/
+
 # macOS
 .DS_Store
 
