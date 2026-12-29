@@ -9,3 +9,5 @@ runner = "ravedude"
 [alias]
 fw = ["build", "-p", "litsled-fw", "--target", "avr-none", "-Z", "build-std=core", "--release"]
 fwr = ["run", "-p", "litsled-fw", "--target", "avr-none", "-Z", "build-std=core", "--release"]
+fw-hil = ["build", "-p", "litsled-fw", "--features", "hil", "--target", "avr-none", "-Z", "build-std=core", "--release"]
+fwr-hil = ["run", "-p", "litsled-fw", "--features", "hil", "--target", "avr-none", "-Z", "build-std=core", "--release"]

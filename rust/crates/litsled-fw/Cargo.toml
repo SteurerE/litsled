@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+default = []
+hil = []
+
 [[bin]]
 name = "litsled-fw"
 test = false

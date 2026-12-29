@@ -3,21 +3,33 @@
 #![feature(abi_avr_interrupt)]
 
 mod clock;
+#[cfg(not(feature = "hil"))]
 mod mpu6050;
 mod ws2812;
 
 use arduino_hal::prelude::*;
 use litsled_core::brake::{BrakeDetector, BrakeState};
+#[cfg(not(feature = "hil"))]
 use litsled_core::calibration::{self, CalibrationData, DecodeStatus, DATA_SIZE, EEPROM_MAGIC};
-use litsled_core::estimator::{scale_raw_motion, AttitudeSample, StateEstimator};
+#[cfg(not(feature = "hil"))]
+use litsled_core::estimator::scale_raw_motion;
+use litsled_core::estimator::{AttitudeSample, StateEstimator};
 use litsled_core::format::format_fixed;
 use litsled_core::led::{compute_led_frame, update_rainbow_hue, LedFrame};
+#[cfg(not(feature = "hil"))]
 use litsled_core::math::fabsf;
+#[cfg(not(feature = "hil"))]
 use mpu6050::Mpu6050;
 use panic_halt as _;
+#[cfg(feature = "hil")]
+use litsled_core::sim::{
+    Player, ScenarioId, GYRO_BIAS_RESIDUAL_X_DPS, GYRO_BIAS_RESIDUAL_Y_DPS,
+    GYRO_BIAS_RESIDUAL_Z_DPS, NUM_SCENARIOS,
+};
 use ufmt::uWrite;
 use ws2812::Ws2812;
 
+#[cfg(not(feature = "hil"))]
 const EEPROM_CAL_ADDR: u16 = 0;
 const SAMPLE_RATE_HZ: f32 = 500.0;
 const LED_UPDATE_INTERVAL_MS: u32 = 20;
@@ -37,6 +49,7 @@ fn write_fixed<S: uWrite>(serial: &mut S, value: f32, decimals: u8) {
     let _ = serial.write_str(text);
 }
 
+#[cfg(not(feature = "hil"))]
 fn print_status<S: uWrite>(
     serial: &mut S,
     pitch: f32,
@@ -55,6 +68,7 @@ fn print_status<S: uWrite>(
     let _ = ufmt::uwrite!(serial, "{}\r\n", state_name(detector.state));
 }
 
+#[cfg(not(feature = "hil"))]
 fn calibrate<S: uWrite>(
     serial: &mut S,
     mpu: &mut Mpu6050<arduino_hal::I2c>,
@@ -102,6 +116,7 @@ fn calibrate<S: uWrite>(
     cal
 }
 
+#[cfg(not(feature = "hil"))]
 fn load_calibration<S: uWrite>(
     serial: &mut S,
     eeprom: &mut arduino_hal::Eeprom,
@@ -125,6 +140,7 @@ fn load_calibration<S: uWrite>(
     }
 }
 
+#[cfg(not(feature = "hil"))]
 fn save_calibration<S: uWrite>(
     serial: &mut S,
     eeprom: &mut arduino_hal::Eeprom,
@@ -141,6 +157,7 @@ fn save_calibration<S: uWrite>(
     let _ = serial.write_str("Calibration saved to EEPROM\r\n");
 }
 
+#[cfg(not(feature = "hil"))]
 fn init_mpu6050<S: uWrite>(
     serial: &mut S,
     mpu: &mut Mpu6050<arduino_hal::I2c>,
@@ -223,6 +240,39 @@ fn init_mpu6050<S: uWrite>(
     true
 }
 
+
+#[cfg(feature = "hil")]
+fn print_hil_menu<S: uWrite>(serial: &mut S) {
+    let _ = serial.write_str("Scenarios:\r\n");
+    for (idx, id) in ScenarioId::ALL.iter().enumerate() {
+        let _ = ufmt::uwrite!(serial, "  {}. ", (idx + 1) as u32);
+        let _ = serial.write_str(id.name());
+        let _ = ufmt::uwrite!(serial, " ({} ms)\r\n", id.duration_ms());
+    }
+    let _ = serial.write_str("keys: 1-9 select  n=next  r=restart  p=pause  a=auto-cycle  ?=menu\r\n");
+}
+
+#[cfg(feature = "hil")]
+fn hil_print_status<S: uWrite>(
+    serial: &mut S,
+    scenario: ScenarioId,
+    sim_ms: u32,
+    pitch: f32,
+    roll: f32,
+    accel_x: f32,
+    detector: &BrakeDetector,
+) {
+    let _ = serial.write_str(scenario.name());
+    let _ = ufmt::uwrite!(serial, " t={}ms\t", sim_ms);
+    write_fixed(serial, pitch, 1);
+    let _ = serial.write_str("\t");
+    write_fixed(serial, roll, 1);
+    let _ = serial.write_str("\t");
+    write_fixed(serial, accel_x, 2);
+    let _ = serial.write_str("\t");
+    let _ = ufmt::uwrite!(serial, "{}\r\n", state_name(detector.state));
+}
+
 #[arduino_hal::entry]
 fn main() -> ! {
     let dp = arduino_hal::Peripherals::take().unwrap();
@@ -231,13 +281,12 @@ fn main() -> ! {
     // LED strip data stays on D6 (PD6); bit-banged because D6 has no
     // hardware peripheral suitable for WS2812 output.
     let led_pin = pins.d6.into_output();
+    #[cfg(not(feature = "hil"))]
     let sda = pins.a4.into_pull_up_input();
+    #[cfg(not(feature = "hil"))]
     let scl = pins.a5.into_pull_up_input();
     let mut serial = arduino_hal::default_serial!(dp, pins, 115200);
     let mut ws = Ws2812::new(led_pin);
-
-    let mut mpu = Mpu6050::new(arduino_hal::I2c::new(dp.TWI, sda, scl, 400_000));
-    let mut eeprom = arduino_hal::Eeprom::new(dp.EEPROM);
 
     let mut estimator = StateEstimator::new();
     let mut detector = BrakeDetector::new();
@@ -249,113 +298,272 @@ fn main() -> ! {
     unsafe { avr_device::interrupt::enable() };
 
     arduino_hal::delay_ms(100); // Brief delay for serial to initialize
-    let _ = serial.write_str("Project Rodel Racelight - IMU Data Logger\r\n");
-    let _ = serial.write_str("==========================================\r\n");
 
-    let imu_available = init_mpu6050(&mut serial, &mut mpu, &mut estimator, &mut eeprom);
-    if !imu_available {
-        let _ =
-            serial.write_str("WARNING: MPU6050 not detected! Running in LED-only mode.\r\n");
-        let _ = serial
-            .write_str("Connect IMU and reset, or continue without brake detection.\r\n");
+    #[cfg(not(feature = "hil"))]
+    {
+        let mut mpu = Mpu6050::new(arduino_hal::I2c::new(dp.TWI, sda, scl, 400_000));
+        let mut eeprom = arduino_hal::Eeprom::new(dp.EEPROM);
+
+        let _ = serial.write_str("Project Rodel Racelight - IMU Data Logger\r\n");
+        let _ = serial.write_str("==========================================\r\n");
+
+        let imu_available = init_mpu6050(&mut serial, &mut mpu, &mut estimator, &mut eeprom);
+        if !imu_available {
+            let _ = serial
+                .write_str("WARNING: MPU6050 not detected! Running in LED-only mode.\r\n");
+            let _ = serial
+                .write_str("Connect IMU and reset, or continue without brake detection.\r\n");
+        }
+
+        // Clear all LEDs on boot.
+        let _ = ws.write_frame(&frame.leds);
+
+        let _ = serial.write_str("\r\nSystem ready. Send 'c' to recalibrate.\r\n\r\n");
+        let _ = serial.write_str("Pitch\tRoll\tLinX\tRate\tBrake\r\n");
+
+        let mut last_update_ms: u32 = 0;
+        let mut update_count: u32 = 0;
+        let mut last_rate_check_ms: u32 = 0;
+        let mut actual_update_rate: f32 = 0.0;
+        let mut last_led_update_ms: u32 = 0;
+        let mut last_print_ms: u32 = 0;
+        let mut last_print_state = BrakeState::Idle;
+        let mut attitude = AttitudeSample::default();
+
+        loop {
+            // Check for serial commands (e.g., 'c' to recalibrate)
+            if let Ok(cmd) = serial.read() {
+                if cmd == b'c' || cmd == b'C' {
+                    let _ = serial.write_str("\r\n=== Recalibration requested ===\r\n");
+                    let cal = calibrate(&mut serial, &mut mpu);
+                    save_calibration(&mut serial, &mut eeprom, &cal);
+
+                    estimator.gyro_bias_x = cal.gyro_bias_x;
+                    estimator.gyro_bias_y = cal.gyro_bias_y;
+                    estimator.gyro_bias_z = cal.gyro_bias_z;
+
+                    // Re-warm the Madgwick filter
+                    let _ = serial.write_str("Warming up filter...\r\n");
+                    for _ in 0..50 {
+                        if let Ok(sample) = mpu.read_motion() {
+                            let s = scale_raw_motion(
+                                &sample,
+                                cal.gyro_bias_x,
+                                cal.gyro_bias_y,
+                                cal.gyro_bias_z,
+                            );
+                            estimator.filter.update_imu(
+                                s.gx_dps, s.gy_dps, s.gz_dps, s.ax_g, s.ay_g, s.az_g,
+                            );
+                        }
+                        arduino_hal::delay_ms(10);
+                    }
+                    let _ = serial.write_str("Ready!\r\n\r\n");
+                }
+            }
+
+            let now_ms = clock::millis();
+
+            // Update IMU at 500 Hz and print data at reduced rate
+            if imu_available {
+                let elapsed_ms = now_ms.wrapping_sub(last_update_ms);
+                if elapsed_ms >= 2 {
+                    last_update_ms = now_ms;
+                    update_count = update_count.wrapping_add(1);
+                    let rate_elapsed = now_ms.wrapping_sub(last_rate_check_ms);
+                    if rate_elapsed >= 1000 {
+                        actual_update_rate = update_count as f32 * 1000.0 / rate_elapsed as f32;
+                        update_count = 0;
+                        last_rate_check_ms = now_ms;
+                    }
+
+                    let mut dt = elapsed_ms as f32 / 1000.0;
+                    if dt > 0.1 {
+                        dt = 0.002;
+                    }
+                    estimator.set_delta_time(dt);
+
+                    if let Ok(sample) = mpu.read_motion() {
+                        attitude = estimator.update(&sample);
+                        detector.update(attitude.accel_x, now_ms);
+                    }
+                }
+
+                let state_changed = detector.state != last_print_state;
+                if state_changed || now_ms.wrapping_sub(last_print_ms) >= 500 {
+                    last_print_ms = now_ms;
+                    last_print_state = detector.state;
+                    print_status(
+                        &mut serial,
+                        estimator.pitch(),
+                        estimator.roll(),
+                        attitude.accel_x,
+                        &detector,
+                        actual_update_rate,
+                    );
+                }
+            }
+
+            // Update LED display at 50 Hz
+            let now_ms = clock::millis();
+            if now_ms.wrapping_sub(last_led_update_ms) >= LED_UPDATE_INTERVAL_MS {
+                last_led_update_ms = now_ms;
+                update_rainbow_hue(&mut hue_offset, estimator.pitch());
+                compute_led_frame(&mut frame, detector.state, now_ms, hue_offset);
+                let _ = ws.write_frame(&frame.leds);
+            }
+        }
     }
 
-    // Clear all LEDs on boot.
-    let _ = ws.write_frame(&frame.leds);
+    #[cfg(feature = "hil")]
+    {
+        let _ = serial.write_str("\r\nProject Rodel Racelight - HIL TEST MODE\r\n");
+        let _ = serial.write_str("==========================================\r\n");
+        let _ = serial.write_str("Synthetic MPU6050 samples; IMU/EEPROM are not used.\r\n");
+        print_hil_menu(&mut serial);
 
-    let _ = serial.write_str("\r\nSystem ready. Send 'c' to recalibrate.\r\n\r\n");
-    let _ = serial.write_str("Pitch\tRoll\tLinX\tRate\tBrake\r\n");
+        let mut scenario_index: usize = 0;
+        let mut player = Player::new(ScenarioId::from_index(0).unwrap(), 0x1234_5678);
+        let mut paused = false;
+        let mut auto_cycle = true;
+        let mut auto_gap_until: Option<u32> = None;
+        let mut last_update_ms = clock::millis();
+        let mut last_led_update_ms: u32 = 0;
+        let mut last_print_ms: u32 = 0;
+        let mut last_print_state = BrakeState::Idle;
+        let mut attitude = AttitudeSample::default();
 
-    let mut last_update_ms: u32 = 0;
-    let mut update_count: u32 = 0;
-    let mut last_rate_check_ms: u32 = 0;
-    let mut actual_update_rate: f32 = 0.0;
-    let mut last_led_update_ms: u32 = 0;
-    let mut last_print_ms: u32 = 0;
-    let mut last_print_state = BrakeState::Idle;
-    let mut attitude = AttitudeSample::default();
+        estimator.begin(SAMPLE_RATE_HZ);
+        estimator.gyro_bias_x = GYRO_BIAS_RESIDUAL_X_DPS;
+        estimator.gyro_bias_y = GYRO_BIAS_RESIDUAL_Y_DPS;
+        estimator.gyro_bias_z = GYRO_BIAS_RESIDUAL_Z_DPS;
 
-    loop {
-        // Check for serial commands (e.g., 'c' to recalibrate)
-        if let Ok(cmd) = serial.read() {
-            if cmd == b'c' || cmd == b'C' {
-                let _ = serial.write_str("\r\n=== Recalibration requested ===\r\n");
-                let cal = calibrate(&mut serial, &mut mpu);
-                save_calibration(&mut serial, &mut eeprom, &cal);
+        let mut announce = true;
 
-                estimator.gyro_bias_x = cal.gyro_bias_x;
-                estimator.gyro_bias_y = cal.gyro_bias_y;
-                estimator.gyro_bias_z = cal.gyro_bias_z;
+        loop {
+            let mut requested: Option<usize> = None;
 
-                // Re-warm the Madgwick filter
-                let _ = serial.write_str("Warming up filter...\r\n");
-                for _ in 0..50 {
-                    if let Ok(sample) = mpu.read_motion() {
-                        let s = scale_raw_motion(
-                            &sample,
-                            cal.gyro_bias_x,
-                            cal.gyro_bias_y,
-                            cal.gyro_bias_z,
-                        );
-                        estimator
-                            .filter
-                            .update_imu(s.gx_dps, s.gy_dps, s.gz_dps, s.ax_g, s.ay_g, s.az_g);
+            if let Ok(cmd) = serial.read() {
+                match cmd {
+                    b'1'..=b'9' => {
+                        let idx = (cmd - b'1') as usize;
+                        if idx < NUM_SCENARIOS {
+                            requested = Some(idx);
+                        } else {
+                            let _ = serial.write_str("No such scenario\r\n");
+                        }
                     }
-                    arduino_hal::delay_ms(10);
+                    b'n' | b'N' => requested = Some((scenario_index + 1) % NUM_SCENARIOS),
+                    b'r' | b'R' => requested = Some(scenario_index),
+                    b'p' | b'P' => {
+                        paused = !paused;
+                        if paused {
+                            let _ = serial.write_str("PAUSED\r\n");
+                        } else {
+                            let _ = serial.write_str("RESUMED\r\n");
+                            last_update_ms = clock::millis();
+                        }
+                    }
+                    b'a' | b'A' => {
+                        auto_cycle = !auto_cycle;
+                        if auto_cycle {
+                            let _ = serial.write_str("AUTO-CYCLE ON\r\n");
+                        } else {
+                            let _ = serial.write_str("AUTO-CYCLE OFF\r\n");
+                        }
+                    }
+                    b'?' | b'h' | b'H' => print_hil_menu(&mut serial),
+                    _ => {}
                 }
-                let _ = serial.write_str("Ready!\r\n\r\n");
             }
-        }
 
-        let now_ms = clock::millis();
+            let now_ms = clock::millis();
 
-        // Update IMU at 500 Hz and print data at reduced rate
-        if imu_available {
-            let elapsed_ms = now_ms.wrapping_sub(last_update_ms);
-            if elapsed_ms >= 2 {
+            if let Some(gap_end) = auto_gap_until {
+                if now_ms >= gap_end {
+                    auto_gap_until = None;
+                    requested = Some((scenario_index + 1) % NUM_SCENARIOS);
+                }
+            }
+
+            if let Some(idx) = requested {
+                scenario_index = idx;
+                let scenario = ScenarioId::from_index(idx).unwrap();
+                player.switch(scenario, 0x1234_5678 ^ idx as u32);
+                estimator = StateEstimator::new();
+                estimator.begin(SAMPLE_RATE_HZ);
+                estimator.gyro_bias_x = GYRO_BIAS_RESIDUAL_X_DPS;
+                estimator.gyro_bias_y = GYRO_BIAS_RESIDUAL_Y_DPS;
+                estimator.gyro_bias_z = GYRO_BIAS_RESIDUAL_Z_DPS;
+                detector.reset();
+                attitude = AttitudeSample::default();
+                hue_offset = 0;
+                auto_gap_until = None;
+                paused = false;
                 last_update_ms = now_ms;
-                update_count = update_count.wrapping_add(1);
-                let rate_elapsed = now_ms.wrapping_sub(last_rate_check_ms);
-                if rate_elapsed >= 1000 {
-                    actual_update_rate = update_count as f32 * 1000.0 / rate_elapsed as f32;
-                    update_count = 0;
-                    last_rate_check_ms = now_ms;
-                }
+                last_print_ms = now_ms.wrapping_sub(500);
+                last_print_state = BrakeState::Idle;
+                announce = true;
+            }
 
-                let mut dt = elapsed_ms as f32 / 1000.0;
-                if dt > 0.1 {
-                    dt = 0.002;
-                }
-                estimator.set_delta_time(dt);
+            if announce {
+                announce = false;
+                let scenario = player.scenario();
+                let _ = serial.write_str("\r\n--- ");
+                let _ = serial.write_str(scenario.name());
+                let _ = ufmt::uwrite!(&mut serial, " ({} ms) ---\r\n", scenario.duration_ms());
+            }
 
-                if let Ok(sample) = mpu.read_motion() {
+            if !paused && auto_gap_until.is_none() {
+                let now_ms = clock::millis();
+                let elapsed_ms = now_ms.wrapping_sub(last_update_ms);
+                if elapsed_ms >= 2 {
+                    last_update_ms = now_ms;
+                    let mut dt = elapsed_ms as f32 / 1000.0;
+                    if dt > 0.1 {
+                        dt = 0.002;
+                    }
+                    estimator.set_delta_time(dt);
+                    let sample = player.next_sample(dt);
                     attitude = estimator.update(&sample);
                     detector.update(attitude.accel_x, now_ms);
+
+                    if player.is_done() {
+                        if auto_cycle {
+                            auto_gap_until = Some(now_ms.wrapping_add(1000));
+                        } else {
+                            paused = true;
+                            let _ = serial
+                                .write_str("--- scenario complete (r=restart, n=next) ---\r\n");
+                        }
+                    }
+                }
+
+                let now_ms = clock::millis();
+                let state_changed = detector.state != last_print_state;
+                if state_changed || now_ms.wrapping_sub(last_print_ms) >= 500 {
+                    last_print_ms = now_ms;
+                    last_print_state = detector.state;
+                    hil_print_status(
+                        &mut serial,
+                        player.scenario(),
+                        player.time_ms() as u32,
+                        estimator.pitch(),
+                        estimator.roll(),
+                        attitude.accel_x,
+                        &detector,
+                    );
                 }
             }
 
-            let state_changed = detector.state != last_print_state;
-            if state_changed || now_ms.wrapping_sub(last_print_ms) >= 500 {
-                last_print_ms = now_ms;
-                last_print_state = detector.state;
-                print_status(
-                    &mut serial,
-                    estimator.pitch(),
-                    estimator.roll(),
-                    attitude.accel_x,
-                    &detector,
-                    actual_update_rate,
-                );
+            // Update LED display at 50 Hz
+            let now_ms = clock::millis();
+            if now_ms.wrapping_sub(last_led_update_ms) >= LED_UPDATE_INTERVAL_MS {
+                last_led_update_ms = now_ms;
+                update_rainbow_hue(&mut hue_offset, estimator.pitch());
+                compute_led_frame(&mut frame, detector.state, now_ms, hue_offset);
+                let _ = ws.write_frame(&frame.leds);
             }
-        }
-
-        // Update LED display at 50 Hz
-        let now_ms = clock::millis();
-        if now_ms.wrapping_sub(last_led_update_ms) >= LED_UPDATE_INTERVAL_MS {
-            last_led_update_ms = now_ms;
-            update_rainbow_hue(&mut hue_offset, estimator.pitch());
-            compute_led_frame(&mut frame, detector.state, now_ms, hue_offset);
-            let _ = ws.write_frame(&frame.leds);
         }
     }
 }

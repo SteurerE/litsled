@@ -12,3 +12,4 @@ pub mod format;
 pub mod led;
 pub mod madgwick;
 pub mod math;
+pub mod sim;

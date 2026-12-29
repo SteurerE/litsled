@@ -44,10 +44,12 @@ FastLED configuration.
 ## Commands (run from `rust/`)
 
 ```sh
-cargo test -p litsled-core     # host unit tests + shared golden fixtures
-cargo fw                       # build AVR firmware (avr-none, build-std=core)
+cargo test -p litsled-core     # host unit tests + shared golden fixtures + emulator tests
+cargo fw                       # build production AVR firmware (avr-none, build-std=core)
+cargo fw-hil                   # build HIL test-mode firmware (feature `hil`)
 avr-size -C --mcu=atmega328p target/avr-none/release/litsled-fw.elf
 cargo fwr                      # build + flash + run via ravedude
+cargo fwr-hil                  # build + flash HIL test mode via ravedude
 ```
 
 Manual flashing alternative:
@@ -62,7 +64,8 @@ avrdude -c arduino -p atmega328p -P /dev/cu.usbserial-XXXX -b 115200 -U flash:w:
 | Build | Flash | Static RAM |
 |---|---|---|
 | C++ (avr-gcc 7.3.0) | 21,228 B | 779 B |
-| Rust (nightly-2026-10-31) | 22,272 B | 771 B |
+| Rust production (nightly-2026-10-31) | 22,272 B | 771 B |
+| Rust HIL test build (`--features hil`) | 30,272 B | 533 B |
 | Budget | 30,720 B | 2,048 B |
 
 Notes:
@@ -93,3 +96,44 @@ Notes:
 - Measured update rate: ~351 Hz (Rust) vs ~262 Hz (C++ reference).
 - Still manual: visual LED check and brake-light activation require physically
   moving/tilting the sled (not possible from serial).
+
+## HIL test mode (IMU emulator)
+
+`cargo fw-hil` builds a separate firmware image from `litsled-core::sim` that
+injects synthetic MPU6050 raw samples into the full pipeline (scaling ->
+Madgwick -> brake detector -> LED frame -> D6 WS2812 output). It does **not**
+initialise or read the real MPU6050 and **never touches EEPROM calibration**.
+
+The emulator models MPU6050 ±2 g / ±250 °/s ranges and quantization, datasheet
+noise density (accel 400 µg/√Hz, gyro 0.005 °/s/√Hz at 98 Hz DLPF), first-order
+DLPF attenuation of vibration bands, a small residual gyro bias, terrain
+vibration and short bumps. Deterministic PRNG seeds make runs repeatable.
+
+Serial menu at 115200 baud:
+
+- `1`..`9` select scenario, `n` next, `r` restart, `p` pause/resume,
+  `a` toggle auto-cycle (advances after scenario end + 1 s), `?` menu.
+- Status lines print scenario name, simulated time, pitch/roll, linear X accel
+  and brake state; expected LED behaviour is listed below.
+
+| # | Scenario | Duration | Expected LEDs / state |
+|---|---|---|---|
+| 1 | `flat_idle` | 5 s | IDLE; idle blink 700 ms period / 250 ms on; rainbow slow (+30/update) |
+| 2 | `downhill_mild` | 8 s | pitch 0→8→0; rainbow speeds up (~+78/update) |
+| 3 | `downhill_steep_uphill` | 10 s | pitch +25° then −30°; rainbow clamps at +150 then reverses to −150 |
+| 4 | `soft_brake` | 6 s | −2.2 m/s² for 0.6 s → PENDING → BRAKE! → RELEASING → IDLE; solid red brake LEDs during BRAKING/RELEASING |
+| 5 | `hard_brake` | 6 s | −4.0 m/s² for 1 s → same timeline, stronger onset |
+| 6 | `threshold_edge` | 5 s | sub-threshold and hysteresis-band pulses + 30 ms dip → PENDING cancelled within 50 ms; never BRAKING |
+| 7 | `bump_rejection` | 6 s | 1.2–1.3 g short bumps every 700 ms → median filter rejects; stays IDLE |
+| 8 | `carve` | 8 s | pitch 15°, roll ±12°, yaw ±45 °/s, vibration → rainbow varies with pitch, IDLE |
+| 9 | `full_run` | 20 s | push → downhill → hard brake → release → uphill → idle; one brake cycle |
+
+Manual flash example:
+
+```sh
+cargo fw-hil
+avr-objcopy -O ihex -R .eeprom target/avr-none/release/litsled-fw.elf /tmp/litsled-hil.hex
+avrdude -c arduino -p atmega328p -P /dev/cu.usbserial-XXXX -b 115200 -U flash:w:/tmp/litsled-hil.hex:i
+```
+
+After bench testing, flash the production image again with `cargo fw`.
