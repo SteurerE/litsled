@@ -1,0 +1,11 @@
+# Host tests run on the native target (e.g. `cargo test -p litsled-core`).
+# The firmware is built with `cargo fw` / `cargo fwr`, which select the
+# bare-metal AVR target and rebuild core from source (nightly + rust-src).
+
+[target.avr-none]
+rustflags = ["-C", "target-cpu=atmega328p", "-C", "link-arg=-lm"]
+runner = "ravedude"
+
+[alias]
+fw = ["build", "-p", "litsled-fw", "--target", "avr-none", "-Z", "build-std=core", "--release"]
+fwr = ["run", "-p", "litsled-fw", "--target", "avr-none", "-Z", "build-std=core", "--release"]

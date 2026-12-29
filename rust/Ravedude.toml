@@ -1,0 +1,7 @@
+[general]
+board = "nano-new"
+serial-baudrate = 115200
+open-console = false
+
+[board.avrdude]
+baudrate = 115200

@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/litsled-core"]
+members = ["crates/litsled-core", "crates/litsled-fw"]
 resolver = "2"
 
 [workspace.package]
