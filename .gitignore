@@ -12,6 +12,9 @@
 *.hex
 *.bin
 
+# Host unit test build output
+tests/host/build/
+
 # macOS
 .DS_Store
 
